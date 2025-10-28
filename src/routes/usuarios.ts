@@ -1,4 +1,4 @@
-import bycript from 'bcrypt'
+import bcript from 'bcrypt'
 import { Router } from 'express'
 import { ObjectId } from 'mongodb'
 import multer from 'multer'
@@ -11,7 +11,7 @@ const subir = multer({ limits: { fileSize: 15 * 1024 * 1024 } })
 const personas = Router()
 
 personas.get('/', async (_: any, res: any) => {
-  const resultado = await colUsuarios.find().toArray()
+  const resultado = await colUsuarios.find({}, { projection: { vacunas: false, clave: false, foto: false } }).toArray()
   res.json({ message: resultado })
 })
 
@@ -29,7 +29,7 @@ personas.get('/:id', async (req: any, res: any) => {
     // caso 2: si no es ObjectId válido, intentamos como cédula numérica
     if (resultado == null && !isNaN(Number(id))) {
       const cedula = Number(id)
-      resultado = await colUsuarios.findOne({ cedula })
+      resultado = await colUsuarios.findOne({ cedula }, { projection: { clave: false } })
     }
 
     if (resultado == null) {
@@ -56,8 +56,8 @@ personas.post('/', subir.single('foto'), async (req, res) => {
     const clave = validarClave(body.clave)
     const _id = new ObjectId()
 
-    const sal = await bycript.genSalt(12)
-    const claveHash = await bycript.hash(clave, sal)
+    const sal = await bcript.genSalt(12)
+    const claveHash = await bcript.hash(clave, sal)
 
     const nuevoUsuario: Usuario = {
       _id,
@@ -82,7 +82,7 @@ personas.post('/', subir.single('foto'), async (req, res) => {
   }
 })
 
-personas.put('/:id', async (req: any, res: any) => {
+personas.put('/:id', subir.single('foto'), async (req: any, res: any) => {
   // encierra las validacion en un try catch
   try {
     const { id: _id } = req.params
@@ -92,83 +92,48 @@ personas.put('/:id', async (req: any, res: any) => {
 
     validarCuerpo(req.body, false)
     const { telefono, cedula } = req.body
-    let { nombre, apellido, foto, clave, claveNueva, claveActual } = req.body
+    const { nombre, apellido, clave, claveNueva } = req.body
 
-    // se sanitizan
-    nombre = nombre.trim()
-    apellido = apellido.trim()
-    foto = foto.trim()
-    clave = clave.trim()
-    claveNueva = claveNueva.trim()
-    claveActual = claveActual.trim()
-
-    // verificar si los string tienen una logitud mayor a 0
-    if (nombre.length === 0 || apellido.length === 0 || foto.length === 0 || clave.length === 0 || claveNueva.length === 0 || claveActual.length === 0) {
-      return res.status(400).json({ error: 'El cuerpo de la solicitud es inválido' })
-    }
-
-    // sanitizar los string
-    nombre = nombre.replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    apellido = apellido.replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    foto = foto.replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    clave = clave.replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    claveNueva = claveNueva.replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    claveActual = claveActual.replace(/</g, '&lt;').replace(/>/g, '&gt;')
-
-    // verificar si las anteriores propiedades existen (son diferentes a null)
-    // la cedula debe ser mayor a 0 y tener una longitud entre 5 y 10
     await validarCedula(cedula, true)
-
-    // para nombre, apellido solo se permite letras y espacios
     validarNombreApellido('nombre', nombre)
     validarNombreApellido('apellido', apellido)
-
-    // verificar si la foto es una URL valida
-    validarFoto(foto)
-    // verificar si la clave tiene al menos 6 caracteres
+    validarFoto(req.file)
     validarClave(clave)
     validarClave(claveNueva)
-    validarClave(claveActual)
-
-    // que si los strings no puedan tener 2 espacios seguidos, excepto en la clave
-    // borra el espacio adicional, no lanza error
-    nombre = nombre.replace(/\s{2,}/g, ' ')
-    apellido = apellido.replace(/\s{2,}/g, ' ')
-    foto = foto.replace(/\s{2,}/g, ' ')
-
-    // telefono debe ser mayor a 0, y tener una logitud exacta de 10
     validarTelefono(telefono)
 
-    // Verificar duplicidad de cédula
-    const existente = await colUsuarios.findOne({ cedula, _id: { $ne: new ObjectId(_id) } }) // $ne es para que no tome en cuenta el mismo usuario y $ne significa "no igual" que es un comando de MongoDB
-    if (existente != null) {
-      return res.status(400).json({ error: 'La cédula ya está registrada' })
-    }
-    // Verificar si el usuario existe
-    const usuario = await colUsuarios.findOne({ _id: new ObjectId(_id) })
-    if (usuario == null) {
+    // verificar si la clave anterior es la misma que la que esta en la base de datos
+    const usuarioExistente = await colUsuarios.findOne({ _id: new ObjectId(_id) }) as Usuario
+    if (usuarioExistente == null) {
       return res.status(404).json('Usuario no encontrado')
     }
 
-    // verificar si la clave anterior es la misma que la que esta en la base de datos
-    const usuarioExistente = await colUsuarios.findOne({ _id: new ObjectId(_id) })
-    if (usuarioExistente == null || usuarioExistente.clave !== claveActual) {
-      return res.status(404).json('Usuario no encontrado')
+    const esValidaAnterior = await bcript.compare(clave, usuarioExistente.clave)
+    if (!esValidaAnterior) {
+      return res.status(400).json('La clave actual es incorrecta')
     }
+
+    const sal = await bcript.genSalt(10)
+    const claveNuevaHash = await bcript.hash(claveNueva, sal)
 
     // Actualizar usuario
     const usuarioActualizado: Omit<Usuario, '_id' | 'vacunas'> = { // Omit<Usuario, '_id' | 'vacunas'> para no incluir _id ni vacunas en la actualización
       nombre: nombre.trim(),
       apellido: apellido.trim(),
-      foto,
+      foto: req.file,
       cedula,
       telefono,
-      clave: claveNueva
+      clave: claveNuevaHash
+    }
+    const result = await colUsuarios.updateOne({ _id: usuarioExistente._id }, { $set: usuarioActualizado })
+
+    if (result.modifiedCount === 0) {
+      return res.status(400).json('Usuario no actualizado')
     }
 
-    await colUsuarios.updateOne({ _id: new ObjectId(_id) }, { $set: usuarioActualizado })
-    return res.status(200).json('Usuario actualizado correctamente')
+    return res.status(200).json('Usuario actualizado')
   } catch (error) {
+    console.log(error)
     console.error('Error al actualizar usuario:', error)
     return res.status(500).json('Error interno del servidor')
   }
@@ -182,7 +147,7 @@ personas.delete('/:id', async (req: any, res: any) => {
     }
 
     // Verificar si el usuario existe
-    const usuario = await colUsuarios.findOne({ _id: new ObjectId(_id) })
+    const usuario = await colUsuarios.findOne({ _id: new ObjectId(_id) }, { projection: { clave: false } }) as Usuario
     if (usuario == null) {
       return res.status(404).json('Usuario no encontrado')
     }

@@ -89,15 +89,17 @@ export function validarTelefono (telefono: unknown): never | number {
     resError(400, 'Falta el teléfono en el cuerpo de la solicitud')
   }
 
-  if (typeof telefono !== 'number' || !Number.isInteger(telefono)) {
+  const teleonoNumerico = Number(telefono)
+
+  if (typeof teleonoNumerico !== 'number' || !Number.isInteger(teleonoNumerico)) {
     resError(400, 'El teléfono debe ser un número entero')
   }
 
-  if (telefono <= 0 || telefono.toString().length !== 10) {
+  if (teleonoNumerico <= 0 || teleonoNumerico.toString().length !== 10) {
     resError(400, 'El teléfono debe ser un número positivo de 10 dígitos')
   }
 
-  return telefono
+  return teleonoNumerico
 }
 
 export function validarClave (clave: unknown): never | string {

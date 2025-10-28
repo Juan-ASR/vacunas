@@ -40,6 +40,7 @@ login.post('/', async (req, res) => {
       }
     })
   } catch (error) {
+    console.log(error)
     const e = error as Error
     if (e.message.startsWith('{')) {
       const objetoError = JSON.parse(e.message)
